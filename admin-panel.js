@@ -81,7 +81,6 @@ class AdminPanel {
     btn.classList.add('loading');
     btn.textContent = 'Updating...';
 
-    // Simulate API call
     setTimeout(() => {
       try {
         // Collect all prices for this room
@@ -109,6 +108,9 @@ class AdminPanel {
           // Update actual room pages
           this.updateRoomPages(roomType, roomPrices);
           
+          // Trigger storage event for other tabs/windows
+          this.triggerStorageUpdate(roomType, roomPrices);
+          
           this.showSuccess(`${this.getRoomDisplayName(roomType)} prices updated successfully!`);
         } else {
           throw new Error('Invalid price values');
@@ -120,7 +122,7 @@ class AdminPanel {
         btn.classList.remove('loading');
         btn.textContent = 'Update Prices';
       }
-    }, 1500);
+    }, 800);
   }
 
   saveAllChanges() {
@@ -152,6 +154,12 @@ class AdminPanel {
         });
 
         this.savePriceData();
+        
+        // Trigger storage event for all rooms
+        Object.keys(this.priceData).forEach(roomType => {
+          this.triggerStorageUpdate(roomType, this.priceData[roomType]);
+        });
+        
         this.showSuccess('All room prices updated successfully!');
       } catch (error) {
         this.showError('Failed to save all changes.');
@@ -187,6 +195,7 @@ class AdminPanel {
       // Update all room pages
       Object.keys(this.priceData).forEach(roomType => {
         this.updateRoomPages(roomType, this.priceData[roomType]);
+        this.triggerStorageUpdate(roomType, this.priceData[roomType]);
       });
 
       this.showSuccess('All prices reset to default values!');
@@ -207,19 +216,57 @@ class AdminPanel {
   }
 
   updateRoomPages(roomType, roomPrices) {
-    // This would typically make API calls to update the actual room pages
-    // For this demo, we'll store the data and it can be retrieved by the room pages
+    // Store individual room data for immediate access
     const roomPageData = {
       ...roomPrices,
       lastUpdated: new Date().toISOString(),
-      updatedBy: this.getAdminUsername()
+      updatedBy: this.getAdminUsername(),
+      timestamp: Date.now()
     };
 
     localStorage.setItem(`${roomType}RoomPrices`, JSON.stringify(roomPageData));
+    
+    // Also update the main price data structure
+    const mainPriceData = JSON.parse(localStorage.getItem('roomPrices') || '{}');
+    mainPriceData[roomType] = roomPrices;
+    localStorage.setItem('roomPrices', JSON.stringify(mainPriceData));
+  }
+  
+  triggerStorageUpdate(roomType, roomPrices) {
+    // Create a custom event to notify other windows/tabs
+    const updateEvent = new CustomEvent('priceUpdate', {
+      detail: {
+        roomType: roomType,
+        prices: roomPrices,
+        timestamp: Date.now()
+      }
+    });
+    
+    window.dispatchEvent(updateEvent);
+    
+    // Also trigger storage event manually for cross-tab communication
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: `${roomType}RoomPrices`,
+      newValue: JSON.stringify({
+        ...roomPrices,
+        lastUpdated: new Date().toISOString(),
+        updatedBy: this.getAdminUsername(),
+        timestamp: Date.now()
+      }),
+      url: window.location.href
+    }));
   }
 
   savePriceData() {
-    localStorage.setItem('roomPrices', JSON.stringify(this.priceData));
+    const dataToSave = {
+      ...this.priceData,
+      lastGlobalUpdate: new Date().toISOString(),
+      version: '1.0'
+    };
+    localStorage.setItem('roomPrices', JSON.stringify(dataToSave));
+    
+    // Also save to a backup key for data recovery
+    localStorage.setItem('roomPricesBackup', JSON.stringify(dataToSave));
   }
 
   autoSave() {
@@ -241,6 +288,7 @@ class AdminPanel {
 
         if (this.validatePrices(roomPrices)) {
           this.priceData[roomType] = roomPrices;
+          this.updateRoomPages(roomType, roomPrices);
         }
       });
 
