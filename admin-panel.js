@@ -1,6 +1,9 @@
-// Admin Panel Management System
+// Enhanced Admin Panel Management System with Improved Price Updates
 class AdminPanel {
   constructor() {
+    this.storageKey = 'methodsRoomPrices';
+    this.backupKey = 'methodsRoomPricesBackup';
+    this.version = '2.1';
     this.priceData = this.loadPriceData();
     this.init();
   }
@@ -9,6 +12,8 @@ class AdminPanel {
     this.setupEventListeners();
     this.loadCurrentPrices();
     this.displayWelcomeMessage();
+    this.displayDataStats();
+    this.createInitialBackup();
   }
 
   setupEventListeners() {
@@ -21,13 +26,27 @@ class AdminPanel {
     });
 
     // Bulk actions
-    document.getElementById('save-all-btn').addEventListener('click', () => {
-      this.saveAllChanges();
-    });
+    const saveAllBtn = document.getElementById('save-all-btn');
+    if (saveAllBtn) {
+      saveAllBtn.addEventListener('click', () => this.saveAllChanges());
+    }
 
-    document.getElementById('reset-btn').addEventListener('click', () => {
-      this.resetToDefaults();
-    });
+    const resetBtn = document.getElementById('reset-btn');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => this.resetToDefaults());
+    }
+
+    const exportBtn = document.getElementById('export-btn');
+    if (exportBtn) {
+      exportBtn.addEventListener('click', () => this.exportData());
+    }
+
+    const importBtn = document.getElementById('import-btn');
+    const importFile = document.getElementById('import-file');
+    if (importBtn && importFile) {
+      importBtn.addEventListener('click', () => importFile.click());
+      importFile.addEventListener('change', (e) => this.importData(e));
+    }
 
     // Auto-save on input change (debounced)
     document.querySelectorAll('input[type="number"]').forEach(input => {
@@ -38,13 +57,23 @@ class AdminPanel {
   }
 
   loadPriceData() {
-    // Load existing price data from localStorage or use defaults
-    const savedData = localStorage.getItem('roomPrices');
-    if (savedData) {
-      return JSON.parse(savedData);
+    try {
+      const savedData = localStorage.getItem(this.storageKey);
+      if (savedData) {
+        const parsed = JSON.parse(savedData);
+        if (parsed.version && parsed.prices) {
+          return parsed.prices;
+        }
+      }
+    } catch (error) {
+      console.error('Error loading price data:', error);
     }
 
-    // Default price structure
+    // Return default prices if no saved data
+    return this.getDefaultPrices();
+  }
+
+  getDefaultPrices() {
     return {
       training: {
         morning: { hourly: 100, daily: 800, monthly: 18000 },
@@ -78,6 +107,8 @@ class AdminPanel {
 
   updateRoomPrices(roomType) {
     const btn = document.querySelector(`[data-room="${roomType}"]`);
+    if (!btn) return;
+
     btn.classList.add('loading');
     btn.textContent = 'Updating...';
 
@@ -102,16 +133,17 @@ class AdminPanel {
           // Update local data
           this.priceData[roomType] = roomPrices;
           
-          // Save to localStorage
+          // Save to localStorage with proper structure
           this.savePriceData();
           
-          // Update actual room pages
+          // Update room pages immediately
           this.updateRoomPages(roomType, roomPrices);
           
-          // Trigger storage event for other tabs/windows
-          this.triggerStorageUpdate(roomType, roomPrices);
+          // Trigger cross-tab updates
+          this.broadcastPriceUpdate(roomType, roomPrices);
           
           this.showSuccess(`${this.getRoomDisplayName(roomType)} prices updated successfully!`);
+          this.displayDataStats();
         } else {
           throw new Error('Invalid price values');
         }
@@ -127,11 +159,15 @@ class AdminPanel {
 
   saveAllChanges() {
     const saveBtn = document.getElementById('save-all-btn');
+    if (!saveBtn) return;
+
     saveBtn.classList.add('loading');
     saveBtn.textContent = 'Saving...';
 
     setTimeout(() => {
       try {
+        let hasChanges = false;
+
         // Collect all current form values
         Object.keys(this.priceData).forEach(roomType => {
           const roomPrices = {
@@ -148,19 +184,23 @@ class AdminPanel {
           };
 
           if (this.validatePrices(roomPrices)) {
-            this.priceData[roomType] = roomPrices;
-            this.updateRoomPages(roomType, roomPrices);
+            // Check if prices actually changed
+            if (JSON.stringify(this.priceData[roomType]) !== JSON.stringify(roomPrices)) {
+              this.priceData[roomType] = roomPrices;
+              this.updateRoomPages(roomType, roomPrices);
+              this.broadcastPriceUpdate(roomType, roomPrices);
+              hasChanges = true;
+            }
           }
         });
 
-        this.savePriceData();
-        
-        // Trigger storage event for all rooms
-        Object.keys(this.priceData).forEach(roomType => {
-          this.triggerStorageUpdate(roomType, this.priceData[roomType]);
-        });
-        
-        this.showSuccess('All room prices updated successfully!');
+        if (hasChanges) {
+          this.savePriceData();
+          this.showSuccess('All room prices updated successfully!');
+          this.displayDataStats();
+        } else {
+          this.showSuccess('No changes detected.');
+        }
       } catch (error) {
         this.showError('Failed to save all changes.');
         console.error('Bulk save error:', error);
@@ -168,37 +208,28 @@ class AdminPanel {
         saveBtn.classList.remove('loading');
         saveBtn.textContent = 'Save All Changes';
       }
-    }, 2000);
+    }, 1500);
   }
 
   resetToDefaults() {
     if (confirm('Are you sure you want to reset all prices to default values? This action cannot be undone.')) {
       // Reset to default prices
-      this.priceData = {
-        training: {
-          morning: { hourly: 100, daily: 800, monthly: 18000 },
-          evening: { hourly: 120, daily: 900, monthly: 20000 }
-        },
-        private: {
-          morning: { hourly: 80, daily: 600, monthly: 15000 },
-          evening: { hourly: 100, daily: 750, monthly: 18000 }
-        },
-        meeting: {
-          morning: { hourly: 150, daily: 1200, monthly: 25000 },
-          evening: { hourly: 180, daily: 1400, monthly: 30000 }
-        }
-      };
-
+      this.priceData = this.getDefaultPrices();
+      
+      // Update form fields
       this.loadCurrentPrices();
+      
+      // Save to storage
       this.savePriceData();
       
       // Update all room pages
       Object.keys(this.priceData).forEach(roomType => {
         this.updateRoomPages(roomType, this.priceData[roomType]);
-        this.triggerStorageUpdate(roomType, this.priceData[roomType]);
+        this.broadcastPriceUpdate(roomType, this.priceData[roomType]);
       });
 
       this.showSuccess('All prices reset to default values!');
+      this.displayDataStats();
     }
   }
 
@@ -215,64 +246,88 @@ class AdminPanel {
     return true;
   }
 
+  savePriceData() {
+    try {
+      const dataToSave = {
+        prices: this.priceData,
+        version: this.version,
+        lastUpdated: new Date().toISOString(),
+        timestamp: Date.now(),
+        updatedBy: this.getAdminUsername()
+      };
+
+      // Save main data
+      localStorage.setItem(this.storageKey, JSON.stringify(dataToSave));
+      
+      // Save individual room data for quick access
+      Object.keys(this.priceData).forEach(roomType => {
+        const roomData = {
+          ...this.priceData[roomType],
+          lastUpdated: dataToSave.lastUpdated,
+          timestamp: dataToSave.timestamp,
+          roomType: roomType,
+          updatedBy: dataToSave.updatedBy
+        };
+        localStorage.setItem(`${roomType}RoomPrices`, JSON.stringify(roomData));
+      });
+
+      // Create backup
+      this.createBackup();
+      
+      return true;
+    } catch (error) {
+      console.error('Error saving price data:', error);
+      return false;
+    }
+  }
+
   updateRoomPages(roomType, roomPrices) {
-    // Store individual room data for immediate access
+    // Store individual room data with timestamp
     const roomPageData = {
       ...roomPrices,
       lastUpdated: new Date().toISOString(),
-      updatedBy: this.getAdminUsername(),
-      timestamp: Date.now()
+      timestamp: Date.now(),
+      roomType: roomType,
+      updatedBy: this.getAdminUsername()
     };
 
     localStorage.setItem(`${roomType}RoomPrices`, JSON.stringify(roomPageData));
-    
-    // Also update the main price data structure
-    const mainPriceData = JSON.parse(localStorage.getItem('roomPrices') || '{}');
-    mainPriceData[roomType] = roomPrices;
-    localStorage.setItem('roomPrices', JSON.stringify(mainPriceData));
   }
-  
-  triggerStorageUpdate(roomType, roomPrices) {
-    // Create a custom event to notify other windows/tabs
+
+  broadcastPriceUpdate(roomType, roomPrices) {
+    // Create custom event for same-window updates
     const updateEvent = new CustomEvent('priceUpdate', {
       detail: {
         roomType: roomType,
         prices: roomPrices,
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        source: 'admin'
       }
     });
-    
     window.dispatchEvent(updateEvent);
-    
-    // Also trigger storage event manually for cross-tab communication
-    window.dispatchEvent(new StorageEvent('storage', {
-      key: `${roomType}RoomPrices`,
-      newValue: JSON.stringify({
-        ...roomPrices,
-        lastUpdated: new Date().toISOString(),
-        updatedBy: this.getAdminUsername(),
-        timestamp: Date.now()
-      }),
-      url: window.location.href
-    }));
-  }
 
-  savePriceData() {
-    const dataToSave = {
-      ...this.priceData,
-      lastGlobalUpdate: new Date().toISOString(),
-      version: '1.0'
+    // Trigger storage event for cross-tab communication
+    const storageData = {
+      ...roomPrices,
+      lastUpdated: new Date().toISOString(),
+      timestamp: Date.now(),
+      roomType: roomType,
+      updatedBy: this.getAdminUsername()
     };
-    localStorage.setItem('roomPrices', JSON.stringify(dataToSave));
-    
-    // Also save to a backup key for data recovery
-    localStorage.setItem('roomPricesBackup', JSON.stringify(dataToSave));
+
+    // Force storage event by removing and setting
+    localStorage.removeItem(`${roomType}RoomPrices`);
+    setTimeout(() => {
+      localStorage.setItem(`${roomType}RoomPrices`, JSON.stringify(storageData));
+    }, 100);
   }
 
   autoSave() {
-    // Auto-save functionality (silent save)
     try {
-      Object.keys(this.priceData).forEach(roomType => {
+      let hasChanges = false;
+      const newPriceData = { ...this.priceData };
+
+      Object.keys(newPriceData).forEach(roomType => {
         const roomPrices = {
           morning: {
             hourly: parseInt(document.getElementById(`${roomType}-morning-hourly`).value) || 0,
@@ -287,15 +342,129 @@ class AdminPanel {
         };
 
         if (this.validatePrices(roomPrices)) {
-          this.priceData[roomType] = roomPrices;
-          this.updateRoomPages(roomType, roomPrices);
+          if (JSON.stringify(this.priceData[roomType]) !== JSON.stringify(roomPrices)) {
+            newPriceData[roomType] = roomPrices;
+            hasChanges = true;
+          }
         }
       });
 
-      this.savePriceData();
+      if (hasChanges) {
+        this.priceData = newPriceData;
+        this.savePriceData();
+        
+        // Update room pages
+        Object.keys(this.priceData).forEach(roomType => {
+          this.updateRoomPages(roomType, this.priceData[roomType]);
+          this.broadcastPriceUpdate(roomType, this.priceData[roomType]);
+        });
+      }
     } catch (error) {
       console.error('Auto-save error:', error);
     }
+  }
+
+  createBackup() {
+    try {
+      const backupData = {
+        prices: this.priceData,
+        version: this.version,
+        backupDate: new Date().toISOString(),
+        originalTimestamp: Date.now()
+      };
+      localStorage.setItem(this.backupKey, JSON.stringify(backupData));
+      return true;
+    } catch (error) {
+      console.error('Error creating backup:', error);
+      return false;
+    }
+  }
+
+  createInitialBackup() {
+    if (!localStorage.getItem(this.backupKey)) {
+      this.createBackup();
+    }
+  }
+
+  exportData() {
+    try {
+      const exportData = {
+        prices: this.priceData,
+        version: this.version,
+        exportDate: new Date().toISOString(),
+        exportedBy: this.getAdminUsername()
+      };
+
+      const dataStr = JSON.stringify(exportData, null, 2);
+      const dataBlob = new Blob([dataStr], { type: 'application/json' });
+      
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(dataBlob);
+      link.download = `methods-room-prices-${new Date().toISOString().split('T')[0]}.json`;
+      link.click();
+      
+      this.showSuccess('Price data exported successfully!');
+    } catch (error) {
+      this.showError('Failed to export data.');
+      console.error('Export error:', error);
+    }
+  }
+
+  importData(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const importedData = JSON.parse(e.target.result);
+        
+        if (importedData.prices && this.validateImportedData(importedData.prices)) {
+          if (confirm('This will replace all current prices. Are you sure?')) {
+            this.priceData = importedData.prices;
+            this.loadCurrentPrices();
+            this.savePriceData();
+            
+            // Update all room pages
+            Object.keys(this.priceData).forEach(roomType => {
+              this.updateRoomPages(roomType, this.priceData[roomType]);
+              this.broadcastPriceUpdate(roomType, this.priceData[roomType]);
+            });
+            
+            this.showSuccess('Price data imported successfully!');
+            this.displayDataStats();
+          }
+        } else {
+          throw new Error('Invalid data format');
+        }
+      } catch (error) {
+        this.showError('Failed to import data. Please check the file format.');
+        console.error('Import error:', error);
+      }
+    };
+    reader.readAsText(file);
+    
+    // Reset file input
+    event.target.value = '';
+  }
+
+  validateImportedData(data) {
+    const requiredRooms = ['training', 'private', 'meeting'];
+    const requiredTimeSlots = ['morning', 'evening'];
+    const requiredDurations = ['hourly', 'daily', 'monthly'];
+
+    for (const room of requiredRooms) {
+      if (!data[room]) return false;
+      for (const timeSlot of requiredTimeSlots) {
+        if (!data[room][timeSlot]) return false;
+        for (const duration of requiredDurations) {
+          if (typeof data[room][timeSlot][duration] !== 'number' || data[room][timeSlot][duration] < 0) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
   }
 
   displayWelcomeMessage() {
@@ -306,6 +475,26 @@ class AdminPanel {
     }
   }
 
+  displayDataStats() {
+    const statsElement = document.getElementById('data-stats');
+    if (statsElement) {
+      try {
+        const data = localStorage.getItem(this.storageKey);
+        const lastUpdated = data ? JSON.parse(data).lastUpdated : 'Never';
+        const dataSize = data ? new Blob([data]).size : 0;
+        
+        statsElement.innerHTML = `
+          <p><strong>Version:</strong> ${this.version}</p>
+          <p><strong>Last Updated:</strong> ${lastUpdated ? new Date(lastUpdated).toLocaleString() : 'Never'}</p>
+          <p><strong>Data Size:</strong> ${(dataSize / 1024).toFixed(2)} KB</p>
+          <p><strong>Rooms Configured:</strong> ${Object.keys(this.priceData).length}</p>
+        `;
+      } catch (error) {
+        statsElement.innerHTML = '<p>Error loading stats</p>';
+      }
+    }
+  }
+
   getAdminUsername() {
     const sessionData = JSON.parse(localStorage.getItem('adminSession') || '{}');
     return sessionData.username || 'Admin';
@@ -313,9 +502,9 @@ class AdminPanel {
 
   getRoomDisplayName(roomType) {
     const names = {
-      training: 'Training Hall',
-      private: 'Private Room',
-      meeting: 'Meeting Room'
+      training: 'AMOUN ROOM',
+      private: 'HORUS ROOM',
+      meeting: 'ISIS ROOM'
     };
     return names[roomType] || roomType;
   }
@@ -332,7 +521,7 @@ class AdminPanel {
   }
 
   showError(message) {
-    alert(message); // Simple error display - could be enhanced with better UI
+    alert(message);
   }
 
   debounce(func, wait) {

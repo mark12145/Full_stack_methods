@@ -1,364 +1,374 @@
-/* ===== RESET ===== */
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-}
+// Admin Panel Management System
+class AdminPanel {
+  constructor() {
+    this.dataManager = window.PriceDataManager;
+    this.priceData = this.dataManager.getAllPrices();
+    this.init();
+  }
 
-body {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  min-height: 100vh;
-  color: #333;
-}
+  init() {
+    this.setupEventListeners();
+    this.loadCurrentPrices();
+    this.displayWelcomeMessage();
+    this.displayDataStats();
+  }
 
-/* ===== LOGIN PAGE ===== */
-.login-container {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-height: 100vh;
-  padding: 20px;
-}
+  setupEventListeners() {
+    // Individual room update buttons
+    document.querySelectorAll('.btn-update').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const roomType = e.target.getAttribute('data-room');
+        this.updateRoomPrices(roomType);
+      });
+    });
 
-.login-card {
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(10px);
-  border-radius: 20px;
-  padding: 40px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
-  width: 100%;
-  max-width: 400px;
-  text-align: center;
-}
+    // Bulk actions
+    document.getElementById('save-all-btn').addEventListener('click', () => {
+      this.saveAllChanges();
+    });
 
-.login-card .logo img {
-  width: 200px;
-  margin-bottom: 20px;
-}
+    document.getElementById('reset-btn').addEventListener('click', () => {
+      this.resetToDefaults();
+    });
+    
+    // Data management buttons
+    document.getElementById('export-btn').addEventListener('click', () => {
+      this.exportData();
+    });
+    
+    document.getElementById('import-btn').addEventListener('click', () => {
+      document.getElementById('import-file').click();
+    });
+    
+    document.getElementById('import-file').addEventListener('change', (e) => {
+      this.importData(e.target.files[0]);
+    });
 
-.login-card h1 {
-  color: #333;
-  margin-bottom: 30px;
-  font-size: 2rem;
-}
+    // Auto-save on input change (debounced)
+    document.querySelectorAll('input[type="number"]').forEach(input => {
+      input.addEventListener('input', this.debounce(() => {
+        this.autoSave();
+      }, 2000));
+    });
+  }
 
-.login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
+  loadCurrentPrices() {
+    // Populate form fields with current prices
+    Object.keys(this.priceData).forEach(roomType => {
+      Object.keys(this.priceData[roomType]).forEach(timeSlot => {
+        Object.keys(this.priceData[roomType][timeSlot]).forEach(duration => {
+          const inputId = `${roomType}-${timeSlot}-${duration}`;
+          const input = document.getElementById(inputId);
+          if (input) {
+            input.value = this.priceData[roomType][timeSlot][duration];
+          }
+        });
+      });
+    });
+  }
 
-.form-group {
-  text-align: left;
-}
+  updateRoomPrices(roomType) {
+    const btn = document.querySelector(`[data-room="${roomType}"]`);
+    btn.classList.add('loading');
+    btn.textContent = 'Updating...';
 
-.form-group label {
-  display: block;
-  margin-bottom: 8px;
-  font-weight: 600;
-  color: #555;
-}
+    setTimeout(() => {
+      try {
+        // Collect all prices for this room
+        const roomPrices = {
+          morning: {
+            hourly: parseInt(document.getElementById(`${roomType}-morning-hourly`).value) || 0,
+            daily: parseInt(document.getElementById(`${roomType}-morning-daily`).value) || 0,
+            monthly: parseInt(document.getElementById(`${roomType}-morning-monthly`).value) || 0
+          },
+          evening: {
+            hourly: parseInt(document.getElementById(`${roomType}-evening-hourly`).value) || 0,
+            daily: parseInt(document.getElementById(`${roomType}-evening-daily`).value) || 0,
+            monthly: parseInt(document.getElementById(`${roomType}-evening-monthly`).value) || 0
+          }
+        };
 
-.form-group input {
-  width: 100%;
-  padding: 12px 16px;
-  border: 2px solid #e1e5e9;
-  border-radius: 10px;
-  font-size: 16px;
-  transition: all 0.3s ease;
-}
+        // Validate prices
+        if (this.validatePrices(roomPrices)) {
+          // Update local data
+          this.priceData[roomType] = roomPrices;
+          
+          // Save using data manager
+          this.dataManager.updateRoomPrices(roomType, roomPrices);
+          
+          // Update actual room pages
+          this.updateRoomPages(roomType, roomPrices);
+          
+          // Trigger storage event for other tabs/windows
+          this.triggerStorageUpdate(roomType, roomPrices);
+          
+          this.showSuccess(`${this.getRoomDisplayName(roomType)} prices updated successfully!`);
+        } else {
+          throw new Error('Invalid price values');
+        }
+      } catch (error) {
+        this.showError('Failed to update prices. Please check your values.');
+        console.error('Price update error:', error);
+      } finally {
+        btn.classList.remove('loading');
+        btn.textContent = 'Update Prices';
+      }
+    }, 800);
+  }
 
-.form-group input:focus {
-  outline: none;
-  border-color: #007BFF;
-  box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.1);
-}
+  saveAllChanges() {
+    const saveBtn = document.getElementById('save-all-btn');
+    saveBtn.classList.add('loading');
+    saveBtn.textContent = 'Saving...';
 
-.btn-login {
-  background: linear-gradient(135deg, #007BFF, #0056b3);
-  color: white;
-  border: none;
-  padding: 14px 20px;
-  border-radius: 10px;
-  font-size: 16px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  margin-top: 10px;
-}
+    setTimeout(() => {
+      try {
+        // Collect all current form values
+        Object.keys(this.priceData).forEach(roomType => {
+          const roomPrices = {
+            morning: {
+              hourly: parseInt(document.getElementById(`${roomType}-morning-hourly`).value) || 0,
+              daily: parseInt(document.getElementById(`${roomType}-morning-daily`).value) || 0,
+              monthly: parseInt(document.getElementById(`${roomType}-morning-monthly`).value) || 0
+            },
+            evening: {
+              hourly: parseInt(document.getElementById(`${roomType}-evening-hourly`).value) || 0,
+              daily: parseInt(document.getElementById(`${roomType}-evening-daily`).value) || 0,
+              monthly: parseInt(document.getElementById(`${roomType}-evening-monthly`).value) || 0
+            }
+          };
 
-.btn-login:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 20px rgba(0, 123, 255, 0.3);
-}
+          if (this.validatePrices(roomPrices)) {
+            this.priceData[roomType] = roomPrices;
+            this.updateRoomPages(roomType, roomPrices);
+          }
+        });
 
-.error-message {
-  color: #dc3545;
-  font-size: 14px;
-  margin-top: 10px;
-  padding: 10px;
-  background: rgba(220, 53, 69, 0.1);
-  border-radius: 8px;
-  display: none;
-}
+        this.dataManager.saveData(this.priceData);
+        
+        // Trigger storage event for all rooms
+        Object.keys(this.priceData).forEach(roomType => {
+          this.triggerStorageUpdate(roomType, this.priceData[roomType]);
+        });
+        
+        this.showSuccess('All room prices updated successfully!');
+      } catch (error) {
+        this.showError('Failed to save all changes.');
+        console.error('Bulk save error:', error);
+      } finally {
+        saveBtn.classList.remove('loading');
+        saveBtn.textContent = 'Save All Changes';
+      }
+    }, 2000);
+  }
 
-/* ===== ADMIN PANEL ===== */
-.admin-container {
-  background: #f8f9fa;
-  min-height: 100vh;
-}
+  resetToDefaults() {
+    if (confirm('Are you sure you want to reset all prices to default values? This action cannot be undone.')) {
+      // Reset to default prices
+      this.priceData = this.dataManager.getDefaultPrices();
 
-.admin-header {
-  background: white;
-  padding: 15px 30px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-}
+      this.loadCurrentPrices();
+      this.dataManager.saveData(this.priceData);
+      
+      // Update all room pages
+      Object.keys(this.priceData).forEach(roomType => {
+        this.updateRoomPages(roomType, this.priceData[roomType]);
+        this.triggerStorageUpdate(roomType, this.priceData[roomType]);
+      });
 
-.admin-header .logo img {
-  width: 180px;
-}
+      this.showSuccess('All prices reset to default values!');
+    }
+  }
 
-.admin-nav {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-}
+  validatePrices(roomPrices) {
+    // Validate that all prices are positive numbers
+    for (const timeSlot of Object.keys(roomPrices)) {
+      for (const duration of Object.keys(roomPrices[timeSlot])) {
+        const price = roomPrices[timeSlot][duration];
+        if (isNaN(price) || price < 0) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
 
-#admin-welcome {
-  font-weight: 600;
-  color: #333;
-}
+  updateRoomPages(roomType, roomPrices) {
+    // Store individual room data for immediate access
+    const roomPageData = {
+      ...roomPrices,
+      lastUpdated: new Date().toISOString(),
+      updatedBy: this.getAdminUsername(),
+      timestamp: Date.now()
+    };
 
-.btn-logout {
-  background: #dc3545;
-  color: white;
-  border: none;
-  padding: 8px 16px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-weight: 500;
-  transition: all 0.3s ease;
-}
-
-.btn-logout:hover {
-  background: #c82333;
-  transform: translateY(-1px);
-}
-
-.admin-main {
-  padding: 40px 30px;
-  max-width: 1400px;
-  margin: 0 auto;
-}
-
-.admin-main h1 {
-  text-align: center;
-  color: #333;
-  margin-bottom: 40px;
-  font-size: 2.5rem;
-}
-
-.rooms-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
-  gap: 30px;
-  margin-bottom: 40px;
-}
-
-.room-card {
-  background: white;
-  border-radius: 15px;
-  padding: 25px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
-  transition: all 0.3s ease;
-}
-
-.room-card:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 15px 40px rgba(0, 0, 0, 0.15);
-}
-
-.room-card img {
-  width: 100%;
-  height: 200px;
-  object-fit: cover;
-  border-radius: 10px;
-  margin-bottom: 20px;
-}
-
-.room-card h2 {
-  color: #007BFF;
-  margin-bottom: 20px;
-  font-size: 1.5rem;
-  text-align: center;
-}
-
-.price-section {
-  margin-bottom: 25px;
-  padding: 20px;
-  background: #f8f9fa;
-  border-radius: 10px;
-}
-
-.price-section h3 {
-  color: #333;
-  margin-bottom: 15px;
-  font-size: 1.2rem;
-  border-bottom: 2px solid #007BFF;
-  padding-bottom: 5px;
-}
-
-.price-input-group {
-  margin-bottom: 15px;
-}
-
-.price-input-group label {
-  display: block;
-  margin-bottom: 5px;
-  font-weight: 600;
-  color: #555;
-  font-size: 14px;
-}
-
-.price-input-group input {
-  width: 100%;
-  padding: 10px 12px;
-  border: 2px solid #e1e5e9;
-  border-radius: 8px;
-  font-size: 16px;
-  transition: all 0.3s ease;
-}
-
-.price-input-group input:focus {
-  outline: none;
-  border-color: #007BFF;
-  box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.1);
-}
-
-.btn-update {
-  width: 100%;
-  background: linear-gradient(135deg, #28a745, #20c997);
-  color: white;
-  border: none;
-  padding: 12px 20px;
-  border-radius: 10px;
-  font-size: 16px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.3s ease;
-}
-
-.btn-update:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(40, 167, 69, 0.3);
-}
-
-.bulk-actions {
-  display: flex;
-  justify-content: center;
-  gap: 20px;
-  margin-bottom: 30px;
-  flex-wrap: wrap;
-}
-
-.btn-save-all {
-  background: linear-gradient(135deg, #007BFF, #0056b3);
-  color: white;
-  border: none;
-  padding: 15px 30px;
-  border-radius: 10px;
-  font-size: 18px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.3s ease;
-}
-
-.btn-save-all:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 25px rgba(0, 123, 255, 0.3);
-}
-
-.btn-reset {
-  background: linear-gradient(135deg, #6c757d, #5a6268);
-  color: white;
-  border: none;
-  padding: 15px 30px;
-  border-radius: 10px;
-  font-size: 18px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.3s ease;
-}
-
-.btn-reset:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 25px rgba(108, 117, 125, 0.3);
-}
-
-.success-message {
-  background: rgba(40, 167, 69, 0.1);
-  color: #28a745;
-  padding: 15px;
-  border-radius: 10px;
-  text-align: center;
-  font-weight: 600;
-  display: none;
-  margin-top: 20px;
-}
-
-/* ===== RESPONSIVE ===== */
-@media (max-width: 768px) {
-  .admin-header {
-    flex-direction: column;
-    gap: 15px;
-    text-align: center;
+    localStorage.setItem(`${roomType}RoomPrices`, JSON.stringify(roomPageData));
+    
+    // Also update the main price data structure
+    const mainPriceData = JSON.parse(localStorage.getItem('roomPrices') || '{}');
+    mainPriceData[roomType] = roomPrices;
+    localStorage.setItem('roomPrices', JSON.stringify(mainPriceData));
   }
   
-  .admin-main {
-    padding: 20px 15px;
+  triggerStorageUpdate(roomType, roomPrices) {
+    // Create a custom event to notify other windows/tabs
+    const updateEvent = new CustomEvent('priceUpdate', {
+      detail: {
+        roomType: roomType,
+        prices: roomPrices,
+        timestamp: Date.now()
+      }
+    });
+    
+    window.dispatchEvent(updateEvent);
+    
+    // Also trigger storage event manually for cross-tab communication
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: `${roomType}RoomPrices`,
+      newValue: JSON.stringify({
+        ...roomPrices,
+        lastUpdated: new Date().toISOString(),
+        updatedBy: this.getAdminUsername(),
+        timestamp: Date.now()
+      }),
+      url: window.location.href
+    }));
+  }
+
+  exportData() {
+    try {
+      const data = this.dataManager.exportData();
+      const blob = new Blob([data], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `methods-room-prices-${new Date().toISOString().split('T')[0]}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      
+      this.showSuccess('Price data exported successfully!');
+    } catch (error) {
+      this.showError('Failed to export data.');
+      console.error('Export error:', error);
+    }
   }
   
-  .rooms-grid {
-    grid-template-columns: 1fr;
-    gap: 20px;
+  importData(file) {
+    if (!file) return;
+    
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const success = this.dataManager.importData(e.target.result);
+        if (success) {
+          this.priceData = this.dataManager.getAllPrices();
+          this.loadCurrentPrices();
+          this.displayDataStats();
+          this.showSuccess('Price data imported successfully!');
+        } else {
+          this.showError('Failed to import data. Please check the file format.');
+        }
+      } catch (error) {
+        this.showError('Invalid file format.');
+        console.error('Import error:', error);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  autoSave() {
+    // Auto-save functionality (silent save)
+    try {
+      Object.keys(this.priceData).forEach(roomType => {
+        const roomPrices = {
+          morning: {
+            hourly: parseInt(document.getElementById(`${roomType}-morning-hourly`).value) || 0,
+            daily: parseInt(document.getElementById(`${roomType}-morning-daily`).value) || 0,
+            monthly: parseInt(document.getElementById(`${roomType}-morning-monthly`).value) || 0
+          },
+          evening: {
+            hourly: parseInt(document.getElementById(`${roomType}-evening-hourly`).value) || 0,
+            daily: parseInt(document.getElementById(`${roomType}-evening-daily`).value) || 0,
+            monthly: parseInt(document.getElementById(`${roomType}-evening-monthly`).value) || 0
+          }
+        };
+
+        if (this.validatePrices(roomPrices)) {
+          this.priceData[roomType] = roomPrices;
+          this.updateRoomPages(roomType, roomPrices);
+        }
+      });
+
+      this.dataManager.saveData(this.priceData);
+    } catch (error) {
+      console.error('Auto-save error:', error);
+    }
   }
   
-  .bulk-actions {
-    flex-direction: column;
-    align-items: center;
+  displayDataStats() {
+    const stats = this.dataManager.getDataStats();
+    const statsElement = document.getElementById('data-stats');
+    
+    if (statsElement && stats) {
+      statsElement.innerHTML = `
+        <p><strong>Version:</strong> ${stats.version}</p>
+        <p><strong>Last Updated:</strong> ${new Date(stats.lastUpdated).toLocaleString()}</p>
+        <p><strong>Rooms:</strong> ${stats.roomCount}</p>
+
+  displayWelcomeMessage() {
+    const welcomeElement = document.getElementById('admin-welcome');
+    const sessionData = JSON.parse(localStorage.getItem('adminSession') || '{}');
+    if (welcomeElement && sessionData.username) {
+      welcomeElement.textContent = `Welcome, ${sessionData.username}`;
+    }
   }
-  
-  .btn-save-all,
-  .btn-reset {
-    width: 100%;
-    max-width: 300px;
+
+  getAdminUsername() {
+    const sessionData = JSON.parse(localStorage.getItem('adminSession') || '{}');
+    return sessionData.username || 'Admin';
+  }
+
+  getRoomDisplayName(roomType) {
+    const names = {
+      training: 'Training Hall',
+      private: 'Private Room',
+      meeting: 'Meeting Room'
+    };
+    return names[roomType] || roomType;
+  }
+
+  showSuccess(message) {
+    const successElement = document.getElementById('success-message');
+    if (successElement) {
+      successElement.textContent = message;
+      successElement.style.display = 'block';
+      setTimeout(() => {
+        successElement.style.display = 'none';
+      }, 5000);
+    }
+  }
+
+  showError(message) {
+    alert(message); // Simple error display - could be enhanced with better UI
+  }
+
+  debounce(func, wait) {
+    let timeout;
+    return function executedFunction(...args) {
+      const later = () => {
+        clearTimeout(timeout);
+        func(...args);
+      };
+      clearTimeout(timeout);
+      timeout = setTimeout(later, wait);
+    };
   }
 }
 
-/* ===== LOADING STATES ===== */
-.loading {
-  opacity: 0.6;
-  pointer-events: none;
-}
-
-.btn-update.loading::after {
-  content: '';
-  width: 16px;
-  height: 16px;
-  margin-left: 10px;
-  border: 2px solid transparent;
-  border-top: 2px solid white;
-  border-radius: 50%;
-  display: inline-block;
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
-}
+// Initialize admin panel
+document.addEventListener('DOMContentLoaded', () => {
+  new AdminPanel();
+});
